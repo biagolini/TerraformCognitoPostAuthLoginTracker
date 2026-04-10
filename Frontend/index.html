@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Login - Post Auth Tracker POC</title>
+    <style>
+        body { font-family: Arial, sans-serif; display: flex; justify-content: center; align-items: center; min-height: 100vh; margin: 0; background: #f0f2f5; }
+        .container { background: white; padding: 2rem; border-radius: 8px; box-shadow: 0 2px 10px rgba(0,0,0,0.1); width: 340px; text-align: center; }
+        h1 { font-size: 1.4rem; color: #333; }
+        input { width: 100%; padding: 10px; margin: 8px 0; border: 1px solid #ddd; border-radius: 4px; box-sizing: border-box; font-size: 1rem; }
+        button { width: 100%; padding: 10px; background: #0073bb; color: white; border: none; border-radius: 4px; font-size: 1rem; cursor: pointer; margin-top: 8px; }
+        button:hover { background: #005a8c; }
+        button:disabled { background: #ccc; cursor: not-allowed; }
+        .status { margin-top: 12px; font-size: 0.85rem; color: #666; min-height: 20px; }
+        .error { color: #d32f2f; }
+
+        /* New password challenge form */
+        #newPasswordForm { display: none; }
+        #loginForm, #newPasswordForm { transition: opacity 0.2s; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>🔐 Login</h1>
+        <p>Post Authentication Tracker POC</p>
+
+        <div id="loginForm">
+            <input type="email" id="email" placeholder="Email" />
+            <input type="password" id="password" placeholder="Password" />
+            <button id="loginBtn" onclick="login()">Login</button>
+        </div>
+
+        <div id="newPasswordForm">
+            <p style="font-size:0.9rem; color:#555;">First login — please set a new password:</p>
+            <input type="password" id="newPassword" placeholder="New password" />
+            <button onclick="completeNewPassword()">Set Password & Login</button>
+        </div>
+
+        <div id="status" class="status"></div>
+    </div>
+
+    <script src="https://cdn.jsdelivr.net/npm/amazon-cognito-identity-js@6/dist/amazon-cognito-identity.min.js"></script>
+    <script>
+        const CONFIG = {
+            API_URL: 'https://<your-api-id>.execute-api.<your-region>.amazonaws.com/dev',
+            USER_POOL_ID: '<your-region>_XXXXXXXXX',
+            CLIENT_ID: '<your-cognito-client-id>',
+        };
+
+        const userPool = new AmazonCognitoIdentity.CognitoUserPool({
+            UserPoolId: CONFIG.USER_POOL_ID,
+            ClientId: CONFIG.CLIENT_ID,
+        });
+
+        let cognitoUser = null;
+
+        async function login() {
+            const email = document.getElementById('email').value.trim();
+            const password = document.getElementById('password').value;
+            if (!email || !password) { setStatus('Please fill in all fields', true); return; }
+
+            document.getElementById('loginBtn').disabled = true;
+            setStatus('Recording login intent...');
+
+            // 1. Record login intent (fire-and-forget)
+            try {
+                await fetch(`${CONFIG.API_URL}/login-intent`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ email, userAgent: navigator.userAgent }),
+                });
+            } catch (e) { console.warn('Login intent failed:', e); }
+
+            setStatus('Authenticating...');
+
+            // 2. Authenticate with Cognito SDK (triggers Post Authentication Lambda)
+            cognitoUser = new AmazonCognitoIdentity.CognitoUser({
+                Username: email,
+                Pool: userPool,
+            });
+
+            const authDetails = new AmazonCognitoIdentity.AuthenticationDetails({
+                Username: email,
+                Password: password,
+            });
+
+            cognitoUser.authenticateUser(authDetails, {
+                onSuccess: (session) => {
+                    sessionStorage.setItem('id_token', session.getIdToken().getJwtToken());
+                    window.location.href = '/home.html';
+                },
+                onFailure: (err) => {
+                    setStatus(err.message || 'Authentication failed', true);
+                    document.getElementById('loginBtn').disabled = false;
+                },
+                newPasswordRequired: () => {
+                    document.getElementById('loginForm').style.display = 'none';
+                    document.getElementById('newPasswordForm').style.display = 'block';
+                    setStatus('');
+                },
+            });
+        }
+
+        function completeNewPassword() {
+            const newPassword = document.getElementById('newPassword').value;
+            if (!newPassword) { setStatus('Please enter a new password', true); return; }
+
+            setStatus('Setting new password...');
+            cognitoUser.completeNewPasswordChallenge(newPassword, {}, {
+                onSuccess: (session) => {
+                    sessionStorage.setItem('id_token', session.getIdToken().getJwtToken());
+                    window.location.href = '/home.html';
+                },
+                onFailure: (err) => {
+                    setStatus(err.message || 'Failed to set password', true);
+                },
+            });
+        }
+
+        function setStatus(msg, isError) {
+            const el = document.getElementById('status');
+            el.textContent = msg;
+            el.className = isError ? 'status error' : 'status';
+        }
+
+        document.getElementById('email').addEventListener('keydown', e => { if (e.key === 'Enter') document.getElementById('password').focus(); });
+        document.getElementById('password').addEventListener('keydown', e => { if (e.key === 'Enter') login(); });
+        document.getElementById('newPassword').addEventListener('keydown', e => { if (e.key === 'Enter') completeNewPassword(); });
+    </script>
+</body>
+</html>

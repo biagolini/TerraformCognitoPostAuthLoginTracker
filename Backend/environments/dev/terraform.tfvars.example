@@ -1,0 +1,7 @@
+# Environment-specific variables
+# Copy this file to terraform.tfvars and fill with your values
+# DO NOT commit terraform.tfvars to version control
+
+aws_region  = "ca-central-1"
+aws_profile = "your-aws-profile"
+seed_users  = ["user1@example.com", "user2@example.com"]
